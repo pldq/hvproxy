@@ -19,9 +19,10 @@ lcov.info
 # ---------- 文档目录 / Agent 产出文档 ----------
 # 设计稿、调研报告、计划等文档目录整体忽略
 /docs/
-# 根目录下只保留常规项目文档，其余 Markdown（多为 Agent 生成的计划/报告/笔记）一律忽略
+# 根目录下只保留常规项目文档与中文 README，其余 Markdown（多为 Agent 生成的计划/报告/笔记）一律忽略
 /*.md
 !/README.md
+!/README.zh-CN.md
 !/CHANGELOG.md
 !/CONTRIBUTING.md
 !/LICENSE.md
