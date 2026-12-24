@@ -90,4 +90,4 @@ jobs:
             const checks = [['Frontend dependencies', process.env.STEP_INSTALL], ['Frontend build', process.env.STEP_FRONTEND], ['Rust formatting', process.env.STEP_FMT], ['Rust lint', process.env.STEP_CLIPPY], ['Workspace tests', process.env.STEP_TEST], ['Release build', process.env.STEP_BUILD], ['Client CLI smoke test', process.env.STEP_SMOKE], ['Artifact upload', process.env.STEP_UPLOAD]]
             const rows = checks.map(([name, outcome]) => `| ${name} | ${outcome} |`)
             const summary = [`Result: **${process.env.JOB_STATUS}**`, '', '| Check | Outcome |', '| --- | --- |', ...rows].join('\n')
-            await core.summary.addHeading('hvproxy CI').addRaw(summary).write()
+            await core.summary.addHeading('hvproxy CI').addEOL().addRaw(summary).write()
