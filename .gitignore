@@ -1,0 +1,78 @@
+# ============================================================
+# hvproxy .gitignore
+# 说明：
+#   - 本项目是 Rust 二进制应用，Cargo.lock 需要锁定依赖，故不忽略
+#   - docs/ 与 Agent 产生的文档、草稿、临时文件不纳入版本库
+# ============================================================
+
+# ---------- Rust 构建产物 ----------
+/target/
+**/*.rs.bk
+*.pdb
+*.profraw
+*.profdata
+lcov.info
+/coverage/
+
+/data/
+
+# ---------- 文档目录 / Agent 产出文档 ----------
+# 设计稿、调研报告、计划等文档目录整体忽略
+/docs/
+# 根目录下只保留常规项目文档，其余 Markdown（多为 Agent 生成的计划/报告/笔记）一律忽略
+/*.md
+!/README.md
+!/CHANGELOG.md
+!/CONTRIBUTING.md
+!/LICENSE.md
+
+# Agent 工作目录与草稿区
+.agent/
+.agents/
+.claude/settings.local.json
+.worktrees/
+.scratch/
+/scratch/
+/notes/
+/reports/
+/analysis/
+
+# ---------- 临时文件 ----------
+*.tmp
+*.temp
+*.bak
+*.orig
+*.rej
+*.swp
+*.swo
+*~
+*.log
+/tmp/
+/temp/
+
+# ---------- 环境变量与密钥 ----------
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+
+# ---------- 前端 / 可视化界面 ----------
+node_modules/
+dist/
+*.tsbuildinfo
+
+# Tauri 构建重新生成的 schema
+/crates/client/gen/
+
+# ---------- 编辑器与 IDE ----------
+.idea/
+.vscode/
+*.code-workspace
+
+# ---------- 操作系统 ----------
+.DS_Store
+Thumbs.db
+Desktop.ini

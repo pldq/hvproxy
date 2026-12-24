@@ -1,0 +1,27 @@
+[package]
+name = "hvproxy-client"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "hvproxy-client"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+hvproxy-host = { path = "../host" }
+hvproxy-hvsock = { path = "../hvsock" }
+hvproxy-proto = { path = "../proto" }
+anyhow = { workspace = true }
+serde_json = { workspace = true }
+clap = { workspace = true }
+tokio = { workspace = true }
+tracing-subscriber = { workspace = true }
+tauri = { version = "2", features = ["tray-icon"] }
+getrandom = "0.3"
+
+[dev-dependencies]
+tempfile = { workspace = true }

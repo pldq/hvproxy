@@ -1,0 +1,10 @@
+[package]
+name = "hvproxy-hvsock"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+hvproxy-proto = { path = "../proto" }
+windows-sys = { workspace = true }
+tokio = { workspace = true }

@@ -1,0 +1,31 @@
+[package]
+name = "hvproxy-agent"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+name = "hvproxy_agent"
+
+[[bin]]
+name = "hvproxy-agent"
+path = "src/main.rs"
+
+[dependencies]
+hvproxy-proto = { path = "../proto" }
+hvproxy-hvsock = { path = "../hvsock" }
+tokio = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+toml = { workspace = true }
+anyhow = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+tokio-yamux = { workspace = true }
+futures-util = { workspace = true }
+url = { workspace = true }
+clap = { workspace = true }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["test-util"] }
+tempfile = { workspace = true }

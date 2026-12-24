@@ -1,0 +1,43 @@
+[package]
+name = "hvproxy-host"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+name = "hvproxy_host"
+
+[dependencies]
+hvproxy-proto = { path = "../proto" }
+hvproxy-hvsock = { path = "../hvsock" }
+tokio = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+anyhow = { workspace = true }
+tracing = { workspace = true }
+url = { workspace = true }
+axum = { workspace = true }
+futures-util = { workspace = true }
+tokio-yamux = { workspace = true }
+sha2 = "0.10"
+getrandom = "0.3"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = [
+    "Win32_Foundation",
+    "Win32_NetworkManagement_IpHelper",
+    "Win32_NetworkManagement_Ndis",
+    "Win32_Networking_WinSock",
+    "Win32_Security",
+    "Win32_System_Registry",
+    "Win32_System_Threading",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[dev-dependencies]
+hvproxy-agent = { path = "../agent" }
+tempfile = { workspace = true }
+tokio = { workspace = true, features = ["full", "test-util"] }
+tower = { version = "0.5", features = ["util"] }
+http-body-util = "0.1"
