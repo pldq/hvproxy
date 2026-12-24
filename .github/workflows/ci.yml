@@ -74,40 +74,20 @@ jobs:
           retention-days: 14
       - name: Publish CI summary
         if: always()
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = "Stop"
-          $lines = @(
-            "hvproxy CI Summary"
-            "=================="
-            ""
-            "- Commit: $env:GITHUB_SHA"
-            "- Ref: $env:GITHUB_REF_NAME"
-            "- Result: ${{ job.status }}"
-            ""
-            "| Check | Outcome |"
-            "| --- | --- |"
-            "| Frontend dependencies | ${{ steps.install.outcome }} |"
-            "| Frontend build | ${{ steps.frontend.outcome }} |"
-            "| Rust formatting | ${{ steps.fmt.outcome }} |"
-            "| Rust lint | ${{ steps.clippy.outcome }} |"
-            "| Workspace tests | ${{ steps.test.outcome }} |"
-            "| Release build | ${{ steps.build.outcome }} |"
-            "| Client CLI smoke test | ${{ steps.smoke.outcome }} |"
-            "| Artifact upload | ${{ steps.upload.outcome }} |"
-          )
-          if ("${{ steps.upload.outcome }}" -eq "success") {
-            $lines += ""
-            $lines += "Artifacts"
-            $lines += "---------"
-            $lines += ""
-            $lines += "| Artifact | File | Size (bytes) | SHA-256 |"
-            $lines += "| --- | --- | ---: | --- |"
-            foreach ($file in @("hvproxy-client.exe", "hvproxy-agent.exe")) {
-              $path = Join-Path "target/release" $file
-              $item = Get-Item -LiteralPath $path
-              $hash = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant()
-              $lines += "| hvproxy-ci-windows-x64 | $file | $($item.Length) | $hash |"
-            }
-          }
-          $lines | Add-Content -Path $env:GITHUB_STEP_SUMMARY -Encoding utf8
+        uses: actions/github-script@v7
+        env:
+          JOB_STATUS: ${{ job.status }}
+          STEP_INSTALL: ${{ steps.install.outcome }}
+          STEP_FRONTEND: ${{ steps.frontend.outcome }}
+          STEP_FMT: ${{ steps.fmt.outcome }}
+          STEP_CLIPPY: ${{ steps.clippy.outcome }}
+          STEP_TEST: ${{ steps.test.outcome }}
+          STEP_BUILD: ${{ steps.build.outcome }}
+          STEP_SMOKE: ${{ steps.smoke.outcome }}
+          STEP_UPLOAD: ${{ steps.upload.outcome }}
+        with:
+          script: |
+            const checks = [['Frontend dependencies', process.env.STEP_INSTALL], ['Frontend build', process.env.STEP_FRONTEND], ['Rust formatting', process.env.STEP_FMT], ['Rust lint', process.env.STEP_CLIPPY], ['Workspace tests', process.env.STEP_TEST], ['Release build', process.env.STEP_BUILD], ['Client CLI smoke test', process.env.STEP_SMOKE], ['Artifact upload', process.env.STEP_UPLOAD]]
+            const rows = checks.map(([name, outcome]) => `| ${name} | ${outcome} |`)
+            const summary = [`Result: **${process.env.JOB_STATUS}**`, '', '| Check | Outcome |', '| --- | --- |', ...rows].join('\n')
+            await core.summary.addHeading('hvproxy CI').addRaw(summary).write()
