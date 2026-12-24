@@ -42,16 +42,72 @@ jobs:
       - name: Cache Rust build artifacts
         uses: Swatinem/rust-cache@v2
       - name: Install frontend dependencies
+        id: install
         run: pnpm --dir web install --frozen-lockfile
       - name: Build frontend
+        id: frontend
         run: pnpm --dir web build
       - name: Check Rust formatting
+        id: fmt
         run: cargo fmt --all -- --check
       - name: Lint Rust
+        id: clippy
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Test workspace
+        id: test
         run: cargo test --workspace --locked
       - name: Build release binaries
+        id: build
         run: cargo build --release --workspace --locked
       - name: Smoke test client CLI
+        id: smoke
         run: .\target\release\hvproxy-client.exe --print-only
+      - name: Upload CI artifacts
+        id: upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: hvproxy-ci-windows-x64
+          path: |
+            target/release/hvproxy-client.exe
+            target/release/hvproxy-agent.exe
+          if-no-files-found: error
+          retention-days: 14
+      - name: Publish CI summary
+        if: always()
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $lines = @(
+            "hvproxy CI Summary"
+            "=================="
+            ""
+            "- Commit: $env:GITHUB_SHA"
+            "- Ref: $env:GITHUB_REF_NAME"
+            "- Result: ${{ job.status }}"
+            ""
+            "| Check | Outcome |"
+            "| --- | --- |"
+            "| Frontend dependencies | ${{ steps.install.outcome }} |"
+            "| Frontend build | ${{ steps.frontend.outcome }} |"
+            "| Rust formatting | ${{ steps.fmt.outcome }} |"
+            "| Rust lint | ${{ steps.clippy.outcome }} |"
+            "| Workspace tests | ${{ steps.test.outcome }} |"
+            "| Release build | ${{ steps.build.outcome }} |"
+            "| Client CLI smoke test | ${{ steps.smoke.outcome }} |"
+            "| Artifact upload | ${{ steps.upload.outcome }} |"
+          )
+          if ("${{ steps.upload.outcome }}" -eq "success") {
+            $lines += ""
+            $lines += "Artifacts"
+            $lines += "---------"
+            $lines += ""
+            $lines += "| Artifact | File | Size (bytes) | SHA-256 |"
+            $lines += "| --- | --- | ---: | --- |"
+            foreach ($file in @("hvproxy-client.exe", "hvproxy-agent.exe")) {
+              $path = Join-Path "target/release" $file
+              $item = Get-Item -LiteralPath $path
+              $hash = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant()
+              $lines += "| hvproxy-ci-windows-x64 | $file | $($item.Length) | $hash |"
+            }
+          }
+          $lines | Add-Content -Path $env:GITHUB_STEP_SUMMARY -Encoding utf8
