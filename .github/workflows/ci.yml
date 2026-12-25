@@ -64,7 +64,7 @@ jobs:
         run: .\target\release\hvproxy-client.exe --print-only
       - name: Upload CI artifacts
         id: upload
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: hvproxy-ci-windows-x64
           path: |
