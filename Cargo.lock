@@ -1390,7 +1390,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "clap",
- "getrandom 0.3.4",
+ "getrandom 0.4.4",
  "hvproxy-host",
  "hvproxy-hvsock",
  "hvproxy-proto",
@@ -1409,7 +1409,7 @@ dependencies = [
  "anyhow",
  "axum",
  "futures-util",
- "getrandom 0.3.4",
+ "getrandom 0.4.4",
  "http-body-util",
  "hvproxy-agent",
  "hvproxy-hvsock",
