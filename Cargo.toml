@@ -16,7 +16,7 @@ anyhow = "1"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 tokio-yamux = "0.3.21"
-windows-sys = { version = "0.59", features = ["Win32_Networking_WinSock", "Win32_Foundation"] }
+windows-sys = { version = "0.101", features = ["Win32_Networking_WinSock", "Win32_Foundation"] }
 url = "2"
 axum = "0.8"
 futures-util = "0.3"
