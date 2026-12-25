@@ -21,7 +21,7 @@ clap = { workspace = true }
 tokio = { workspace = true }
 tracing-subscriber = { workspace = true }
 tauri = { version = "2", features = ["tray-icon"] }
-getrandom = "0.3"
+getrandom = "0.4"
 
 [dev-dependencies]
 tempfile = { workspace = true }
