@@ -43,6 +43,9 @@ pub struct NodeConfig {
     pub name: Option<String>,
     #[serde(default)]
     pub rules: Vec<RuleConfig>,
+    /// Whether the agent should register itself to start at Windows logon.
+    #[serde(default)]
+    pub autostart: bool,
 }
 
 /// Control-plane messages exchanged over the control stream.
@@ -184,6 +187,7 @@ mod tests {
                 config: Some(NodeConfig {
                     revision: 3,
                     name: Some("build-vm".into()),
+                    autostart: true,
                     rules: vec![
                         RuleConfig {
                             id: "r1".into(),
@@ -210,6 +214,7 @@ mod tests {
             ControlMessage::Config(NodeConfig {
                 revision: 3,
                 name: Some("build-vm".into()),
+                autostart: false,
                 rules: vec![RuleConfig {
                     id: "r1".into(),
                     name: None,
@@ -272,10 +277,13 @@ mod tests {
         let msg = ControlMessage::Config(NodeConfig {
             revision: 2,
             name: Some("n".into()),
+            autostart: true,
             rules: vec![],
         });
         let json = serde_json::to_string(&msg).unwrap();
         assert_eq!(serde_json::from_str::<ControlMessage>(&json).unwrap(), msg);
+        let v: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(v["autostart"], true);
     }
 
     #[test]
@@ -288,6 +296,7 @@ mod tests {
                 assert_eq!(cfg.rules.len(), 1);
                 assert!(cfg.rules[0].enabled);
                 assert_eq!(cfg.rules[0].mode, TunnelMode::Proxy);
+                assert!(!cfg.autostart);
             }
             other => panic!("unexpected {other:?}"),
         }
@@ -301,6 +310,7 @@ mod tests {
             config: Some(NodeConfig {
                 revision: 4,
                 name: None,
+                autostart: false,
                 rules: vec![RuleConfig {
                     id: "r".into(),
                     name: Some("web".into()),
@@ -324,6 +334,7 @@ mod tests {
         let msg = ControlMessage::Config(NodeConfig {
             revision: 1,
             name: None,
+            autostart: false,
             rules: vec![
                 RuleConfig {
                     id: "disabled".into(),

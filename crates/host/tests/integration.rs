@@ -146,9 +146,18 @@ fn rule(
 }
 
 fn update(name: Option<&str>, rules: Vec<RuleConfig>) -> AgentConfigUpdate {
+    update_with_autostart(name, rules, false)
+}
+
+fn update_with_autostart(
+    name: Option<&str>,
+    rules: Vec<RuleConfig>,
+    autostart: bool,
+) -> AgentConfigUpdate {
     AgentConfigUpdate {
         name: name.map(str::to_string),
         rules,
+        autostart,
     }
 }
 
@@ -158,6 +167,7 @@ fn write_initial_config(dir: &std::path::Path) {
     let cfg = NodeConfig {
         revision: 1,
         name: None,
+        autostart: false,
         rules: vec![rule(
             "default",
             TunnelMode::Proxy,
@@ -428,6 +438,157 @@ async fn handshake_http_connect_counters_and_logs() {
             .any(|l| l.source == LogSource::Host && l.message.contains("tunnel #")),
         "{logs:?}"
     );
+
+    agent.abort();
+    host.abort();
+}
+
+#[tokio::test]
+async fn save_failure_rolls_back_autostart_and_listeners() {
+    use hvproxy_agent::autostart::Autostart;
+    use std::sync::Mutex;
+
+    let dir = tempfile::tempdir().unwrap();
+    let addr1 = format!("127.0.0.1:{}", free_port());
+    let addr2 = format!("127.0.0.1:{}", free_port());
+    let addr3 = format!("127.0.0.1:{}", free_port());
+    let initial = NodeConfig {
+        revision: 1,
+        name: None,
+        autostart: false,
+        rules: vec![rule("default", TunnelMode::Proxy, &addr1, None, true)],
+    };
+    let saved_path = config_path(dir.path());
+    agent_config::save(&saved_path, &initial).unwrap();
+
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let auto = {
+        let calls = Arc::clone(&calls);
+        Autostart::with_handler(move |enabled| {
+            calls.lock().unwrap().push(enabled);
+            Ok(())
+        })
+    };
+    let shared =
+        AgentShared::with_config_path_and_autostart(agent_args(), saved_path.clone(), auto);
+    shared.apply_local_config().await;
+    assert_eq!(*calls.lock().unwrap(), vec![false]);
+    let state = make_state();
+    let (a_raw, b_raw) = tokio::io::duplex(256 * 1024);
+    let host = spawn_connection(b_raw, HvGuid::ZERO, state.clone());
+    let agent = tokio::spawn(run_session(a_raw, shared.clone()));
+    wait_until(
+        || {
+            agent_view(&state, NODE)
+                .map(|a| a.online && a.applied_revision == Some(1))
+                .unwrap_or(false)
+        },
+        "online rev 1",
+    )
+    .await;
+
+    // rev 2 enables autostart and saves successfully.
+    state
+        .save_agent_config(
+            NODE,
+            update_with_autostart(
+                None,
+                vec![rule("default", TunnelMode::Proxy, &addr2, None, true)],
+                true,
+            ),
+        )
+        .unwrap();
+    wait_until(
+        || {
+            agent_view(&state, NODE)
+                .map(|a| a.applied_revision == Some(2) && a.config.autostart)
+                .unwrap_or(false)
+        },
+        "rev 2 applied with autostart",
+    )
+    .await;
+    assert_eq!(*calls.lock().unwrap(), vec![false, true]);
+
+    // Make the config path unwritable by replacing config.toml with a
+    // directory that a temp file cannot be renamed onto.
+    let backup = dir.path().join("config.toml.bak");
+    std::fs::rename(&saved_path, &backup).unwrap();
+    std::fs::create_dir(&saved_path).unwrap();
+    state
+        .save_agent_config(
+            NODE,
+            update_with_autostart(
+                None,
+                vec![rule("default", TunnelMode::Proxy, &addr3, None, true)],
+                false,
+            ),
+        )
+        .unwrap();
+    wait_until(
+        || {
+            agent_view(&state, NODE)
+                .map(|a| {
+                    a.apply_error
+                        .as_deref()
+                        .is_some_and(|e| e.contains("failed to save"))
+                })
+                .unwrap_or(false)
+        },
+        "save failure reported",
+    )
+    .await;
+    let av = agent_view(&state, NODE).unwrap();
+    assert_eq!(av.applied_revision, Some(2));
+    assert!(!av.config.autostart);
+    // The failed change toggled autostart off, then restored it on rollback.
+    assert_eq!(*calls.lock().unwrap(), vec![false, true, false, true]);
+    assert_eq!(
+        shared.proxy_addr().await.map(|a| a.to_string()),
+        Some(addr2.clone())
+    );
+    assert!(TcpStream::connect(&addr2).await.is_ok());
+    assert!(TcpStream::connect(&addr3).await.is_err());
+    assert_eq!(
+        shared
+            .local_config()
+            .await
+            .map(|c| (c.revision, c.autostart)),
+        Some((2, true))
+    );
+
+    // Once the path is writable again, the next change applies and saves.
+    std::fs::remove_dir(&saved_path).unwrap();
+    std::fs::rename(&backup, &saved_path).unwrap();
+    state
+        .save_agent_config(
+            NODE,
+            update_with_autostart(
+                None,
+                vec![rule("default", TunnelMode::Proxy, &addr3, None, true)],
+                false,
+            ),
+        )
+        .unwrap();
+    wait_until(
+        || {
+            agent_view(&state, NODE)
+                .map(|a| a.applied_revision == Some(4) && a.apply_error.is_none())
+                .unwrap_or(false)
+        },
+        "rev 4 applied after path is writable",
+    )
+    .await;
+    assert_eq!(
+        *calls.lock().unwrap(),
+        vec![false, true, false, true, false]
+    );
+    assert_eq!(
+        shared.proxy_addr().await.map(|a| a.to_string()),
+        Some(addr3.clone())
+    );
+    let saved = agent_config::load(&saved_path).unwrap().unwrap();
+    assert_eq!(saved.revision, 4);
+    assert!(!saved.autostart);
 
     agent.abort();
     host.abort();
@@ -1016,6 +1177,7 @@ async fn agent_restart_restores_local_config_and_host_adopts_it() {
     let cfg = NodeConfig {
         revision: 2,
         name: Some("persisted".into()),
+        autostart: true,
         rules: vec![rule("default", TunnelMode::Proxy, &addr, None, true)],
     };
     agent_config::save(&config_path(dir.path()), &cfg).unwrap();
@@ -1036,6 +1198,7 @@ async fn agent_restart_restores_local_config_and_host_adopts_it() {
                     a.online
                         && a.applied_revision == Some(2)
                         && a.config.revision == 2
+                        && a.config.autostart
                         && a.config.rules[0].listen_addr == addr
                 })
                 .unwrap_or(false)
@@ -1079,6 +1242,7 @@ async fn agent_restart_restores_local_config_and_host_adopts_it() {
     assert_eq!(saved.revision, 2);
     assert_eq!(saved.rules[0].listen_addr, addr);
     assert_eq!(saved.name.as_deref(), Some("persisted"));
+    assert!(saved.autostart);
 
     agent2.abort();
     host2.abort();
@@ -1285,6 +1449,170 @@ async fn multiple_rules_run_together_with_independent_local_listeners() {
     )
     .await;
     assert!(TcpStream::connect(&bad_local).await.is_err());
+
+    agent.abort();
+    host.abort();
+}
+
+#[tokio::test]
+async fn autostart_toggle_is_applied_and_failure_rolls_back_rules() {
+    use hvproxy_agent::autostart::Autostart;
+    use std::sync::Mutex;
+
+    let dir = tempfile::tempdir().unwrap();
+    let addr1 = format!("127.0.0.1:{}", free_port());
+    let addr2 = format!("127.0.0.1:{}", free_port());
+    let addr3 = format!("127.0.0.1:{}", free_port());
+    let initial = NodeConfig {
+        revision: 1,
+        name: None,
+        autostart: false,
+        rules: vec![rule("default", TunnelMode::Proxy, &addr1, None, true)],
+    };
+    agent_config::save(&config_path(dir.path()), &initial).unwrap();
+
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let fail = Arc::new(AtomicBool::new(false));
+    let auto = {
+        let calls = Arc::clone(&calls);
+        let fail = Arc::clone(&fail);
+        Autostart::with_handler(move |enabled| {
+            calls.lock().unwrap().push(enabled);
+            if fail.load(Ordering::SeqCst) {
+                Err("simulated failure".into())
+            } else {
+                Ok(())
+            }
+        })
+    };
+    let shared =
+        AgentShared::with_config_path_and_autostart(agent_args(), config_path(dir.path()), auto);
+    shared.apply_local_config().await;
+    assert_eq!(*calls.lock().unwrap(), vec![false]);
+    let state = make_state();
+    let (a_raw, b_raw) = tokio::io::duplex(256 * 1024);
+    let host = spawn_connection(b_raw, HvGuid::ZERO, state.clone());
+    let agent = tokio::spawn(run_session(a_raw, shared.clone()));
+    wait_until(
+        || {
+            agent_view(&state, NODE)
+                .map(|a| a.online && a.applied_revision == Some(1))
+                .unwrap_or(false)
+        },
+        "online rev 1",
+    )
+    .await;
+
+    // Enabling autostart and moving the listener applies both.
+    state
+        .save_agent_config(
+            NODE,
+            update_with_autostart(
+                None,
+                vec![rule("default", TunnelMode::Proxy, &addr2, None, true)],
+                true,
+            ),
+        )
+        .unwrap();
+    wait_until(
+        || {
+            agent_view(&state, NODE)
+                .map(|a| a.applied_revision == Some(2) && a.config.autostart)
+                .unwrap_or(false)
+        },
+        "rev 2 applied with autostart",
+    )
+    .await;
+    assert_eq!(*calls.lock().unwrap(), vec![false, true]);
+    assert_eq!(
+        shared.proxy_addr().await.map(|a| a.to_string()),
+        Some(addr2.clone())
+    );
+    let saved = agent_config::load(&config_path(dir.path()))
+        .unwrap()
+        .unwrap();
+    assert!(saved.autostart);
+    assert_eq!(saved.revision, 2);
+
+    // A failing autostart change rejects the new rules and keeps rev 2 alive.
+    fail.store(true, Ordering::SeqCst);
+    state
+        .save_agent_config(
+            NODE,
+            update_with_autostart(
+                None,
+                vec![rule("default", TunnelMode::Proxy, &addr3, None, true)],
+                false,
+            ),
+        )
+        .unwrap();
+    wait_until(
+        || {
+            agent_view(&state, NODE)
+                .map(|a| a.apply_error.is_some())
+                .unwrap_or(false)
+        },
+        "autostart failure reported",
+    )
+    .await;
+    let av = agent_view(&state, NODE).unwrap();
+    assert_eq!(av.applied_revision, Some(2));
+    assert!(
+        av.apply_error.as_deref().unwrap().contains("autostart"),
+        "{:?}",
+        av.apply_error
+    );
+    assert_eq!(*calls.lock().unwrap(), vec![false, true, false]);
+    assert_eq!(
+        shared.proxy_addr().await.map(|a| a.to_string()),
+        Some(addr2.clone())
+    );
+    assert!(TcpStream::connect(&addr2).await.is_ok());
+    assert!(TcpStream::connect(&addr3).await.is_err());
+    let saved = agent_config::load(&config_path(dir.path()))
+        .unwrap()
+        .unwrap();
+    assert_eq!(saved.revision, 2);
+    assert!(saved.autostart);
+    assert_eq!(
+        shared
+            .local_config()
+            .await
+            .map(|c| (c.revision, c.autostart)),
+        Some((2, true))
+    );
+
+    // Recovering applies the pending change as the next revision.
+    fail.store(false, Ordering::SeqCst);
+    state
+        .save_agent_config(
+            NODE,
+            update_with_autostart(
+                None,
+                vec![rule("default", TunnelMode::Proxy, &addr3, None, true)],
+                false,
+            ),
+        )
+        .unwrap();
+    wait_until(
+        || {
+            agent_view(&state, NODE)
+                .map(|a| a.applied_revision == Some(4) && a.apply_error.is_none())
+                .unwrap_or(false)
+        },
+        "rev 4 applied after autostart recovers",
+    )
+    .await;
+    assert_eq!(*calls.lock().unwrap(), vec![false, true, false, false]);
+    assert_eq!(
+        shared.proxy_addr().await.map(|a| a.to_string()),
+        Some(addr3.clone())
+    );
+    let saved = agent_config::load(&config_path(dir.path()))
+        .unwrap()
+        .unwrap();
+    assert_eq!(saved.revision, 4);
+    assert!(!saved.autostart);
 
     agent.abort();
     host.abort();

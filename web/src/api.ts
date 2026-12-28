@@ -26,6 +26,7 @@ export interface AgentConfig {
   agent_id: string
   revision: number
   name: string | null
+  autostart: boolean
   rules: RuleConfig[]
   last_known: LastKnown | null
 }
@@ -119,6 +120,7 @@ export interface LogEntry {
 export interface ConfigUpdate {
   name?: string | null
   rules: RuleConfig[]
+  autostart: boolean
 }
 
 export async function fetchState(): Promise<Snapshot> {

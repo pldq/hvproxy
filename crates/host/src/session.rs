@@ -381,6 +381,7 @@ pub fn config_message(cfg: &AgentConfig) -> ControlMessage {
         revision: cfg.revision,
         name: cfg.name.clone(),
         rules: cfg.rules.clone(),
+        autostart: cfg.autostart,
     })
 }
 
@@ -561,6 +562,7 @@ mod tests {
         let pushed = ControlMessage::Config(NodeConfig {
             revision: 2,
             name: None,
+            autostart: true,
             rules: vec![hvproxy_proto::control::RuleConfig {
                 id: "default".into(),
                 name: None,
@@ -624,6 +626,7 @@ mod tests {
         let reported = hvproxy_proto::control::NodeConfig {
             revision: 7,
             name: Some("build".into()),
+            autostart: true,
             rules: vec![hvproxy_proto::control::RuleConfig {
                 id: "db".into(),
                 name: None,
@@ -647,12 +650,14 @@ mod tests {
             revision,
             name,
             rules,
+            autostart,
         }) = cfg
         else {
             panic!("expected Config")
         };
         assert_eq!(revision, 7);
         assert_eq!(name.as_deref(), Some("build"));
+        assert!(autostart);
         assert_eq!(rules.len(), 1);
         assert_eq!(rules[0].mode, hvproxy_proto::tunnel::TunnelMode::Local);
         assert_eq!(rules[0].listen_addr, "127.0.0.1:8888");

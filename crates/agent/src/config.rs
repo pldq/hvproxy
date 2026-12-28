@@ -83,6 +83,7 @@ mod tests {
         NodeConfig {
             revision: 3,
             name: Some("build".into()),
+            autostart: true,
             rules: vec![
                 hvproxy_proto::control::RuleConfig {
                     id: "r1".into(),
@@ -118,6 +119,15 @@ mod tests {
     fn missing_file_loads_as_none() {
         let dir = tempfile::tempdir().unwrap();
         assert_eq!(load(&dir.path().join(CONFIG_FILE_NAME)).unwrap(), None);
+    }
+
+    #[test]
+    fn missing_autostart_defaults_to_false() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(CONFIG_FILE_NAME);
+        std::fs::write(&path, b"revision = 1\nrules = []\n").unwrap();
+        let cfg = load(&path).unwrap().unwrap();
+        assert!(!cfg.autostart);
     }
 
     #[test]

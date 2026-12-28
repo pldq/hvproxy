@@ -23,7 +23,8 @@ use tokio::net::TcpStream;
 use tokio::sync::mpsc;
 use tokio::time::{timeout, MissedTickBehavior};
 
-use crate::applier::{ConfigApplier, DesiredConfig};
+use crate::applier::{AppliedConfig, ConfigApplier, DesiredConfig};
+use crate::autostart::Autostart;
 use crate::config;
 use crate::logs::{AgentLog, LogForwarder};
 use crate::proxy::{handle_client, handle_local_client, LocalStats, ProxyCtx, TunnelOpener};
@@ -60,17 +61,33 @@ pub struct AgentShared {
     logs_rx: tokio::sync::Mutex<Option<mpsc::Receiver<AgentLog>>>,
     pub applier: tokio::sync::Mutex<ConfigApplier>,
     pub config_path: PathBuf,
+    pub autostart: Autostart,
     local_config: tokio::sync::Mutex<Option<NodeConfig>>,
 }
 
 impl AgentShared {
     pub fn new(args: AgentArgs) -> Arc<Self> {
-        Self::with_config_path(args, config::default_config_path())
+        Self::with_config_path_and_autostart(
+            args,
+            config::default_config_path(),
+            Autostart::system(),
+        )
     }
 
     /// Creates shared agent state backed by an explicit `config.toml` path.
-    /// Only tests need this; production uses [`AgentShared::new`].
+    /// Only tests need this; production uses [`AgentShared::new`]. Autostart
+    /// changes are no-ops here so tests never touch the host registry.
     pub fn with_config_path(args: AgentArgs, config_path: PathBuf) -> Arc<Self> {
+        Self::with_config_path_and_autostart(args, config_path, Autostart::noop())
+    }
+
+    /// Like [`AgentShared::with_config_path`], with an injectable autostart
+    /// backend for tests.
+    pub fn with_config_path_and_autostart(
+        args: AgentArgs,
+        config_path: PathBuf,
+        autostart: Autostart,
+    ) -> Arc<Self> {
         let (logs, rx) = LogForwarder::new(AGENT_LOG_QUEUE_CAP);
         let local_config = load_local_config(&config_path, &logs);
         Arc::new(Self {
@@ -81,6 +98,7 @@ impl AgentShared {
             logs_rx: tokio::sync::Mutex::new(Some(rx)),
             applier: tokio::sync::Mutex::new(ConfigApplier::new()),
             config_path,
+            autostart,
             local_config: tokio::sync::Mutex::new(local_config),
         })
     }
@@ -144,6 +162,7 @@ fn desired_from_node(cfg: &NodeConfig) -> DesiredConfig {
         revision: cfg.revision,
         name: cfg.name.clone(),
         rules: cfg.rules.clone(),
+        autostart: cfg.autostart,
     }
 }
 
@@ -152,6 +171,7 @@ fn node_from_desired(cfg: &DesiredConfig) -> NodeConfig {
         revision: cfg.revision,
         name: cfg.name.clone(),
         rules: cfg.rules.clone(),
+        autostart: cfg.autostart,
     }
 }
 
@@ -708,39 +728,59 @@ fn validate_desired(desired: &DesiredConfig) -> Result<(), String> {
     Ok(())
 }
 
+fn build_on_accept(
+    shared: &AgentShared,
+) -> impl Fn(&RuleConfig, TcpStream) + Send + Sync + 'static {
+    let ctx = shared.proxy_ctx();
+    move |rule: &RuleConfig, stream: TcpStream| {
+        let ctx = ctx.clone();
+        let rule_id = rule.id.clone();
+        let mode = rule.mode;
+        let target = if mode == TunnelMode::Remote {
+            rule.target_addr
+                .as_deref()
+                .and_then(|raw| parse_host_port(raw).ok())
+        } else {
+            None
+        };
+        tokio::spawn(async move {
+            match (mode, target) {
+                (TunnelMode::Remote, Some(target)) => {
+                    handle_local_client(stream, ctx, target, rule_id).await
+                }
+                _ => handle_client(stream, ctx, rule_id).await,
+            }
+        });
+    }
+}
+
 async fn apply_desired(shared: &AgentShared, desired: &DesiredConfig) -> Result<(), String> {
     validate_desired(desired)?;
-    let ctx = shared.proxy_ctx();
-    let on_accept = {
-        let ctx = ctx.clone();
-        move |rule: &RuleConfig, stream: TcpStream| {
-            let ctx = ctx.clone();
-            let rule_id = rule.id.clone();
-            let mode = rule.mode;
-            let target = if mode == TunnelMode::Remote {
-                rule.target_addr
-                    .as_deref()
-                    .and_then(|raw| parse_host_port(raw).ok())
-            } else {
-                None
-            };
-            tokio::spawn(async move {
-                match (mode, target) {
-                    (TunnelMode::Remote, Some(target)) => {
-                        handle_local_client(stream, ctx, target, rule_id).await
-                    }
-                    _ => handle_client(stream, ctx, rule_id).await,
+    let mut applier = shared.applier.lock().await;
+    let prev = applier.current().cloned();
+    applier.apply(desired, build_on_accept(shared)).await?;
+    // Sync autostart on first apply and whenever it changes. On failure the
+    // listeners are restored to the previously applied configuration so the
+    // host keeps seeing the old revision.
+    let needs_sync = prev
+        .as_ref()
+        .is_none_or(|p| p.autostart != desired.autostart);
+    if needs_sync {
+        if let Err(err) = shared.autostart.apply(desired.autostart) {
+            applier
+                .rollback_to(prev.as_ref(), build_on_accept(shared))
+                .await;
+            return Err(format!(
+                "autostart {} failed: {err}",
+                if desired.autostart {
+                    "enable"
+                } else {
+                    "disable"
                 }
-            });
+            ));
         }
-    };
-    shared
-        .applier
-        .lock()
-        .await
-        .apply(desired, on_accept)
-        .await
-        .map(|_| ())
+    }
+    Ok(())
 }
 
 /// Applies a desired config, persists it to `config.toml`, and reports the
@@ -753,6 +793,7 @@ async fn apply_and_report<W: AsyncWrite + Unpin>(
 ) -> std::io::Result<()> {
     let revision = desired.revision;
     let node_cfg = node_from_desired(&desired);
+    let prev = shared.applier.lock().await.current().cloned();
 
     let result = match apply_desired(shared, &desired).await {
         Ok(()) => match config::save(&shared.config_path, &node_cfg) {
@@ -778,7 +819,8 @@ async fn apply_and_report<W: AsyncWrite + Unpin>(
                     })
                     .collect();
                 shared.logs.info(format!(
-                    "config revision {revision} applied: rules={} [{}] saved={}",
+                    "config revision {revision} applied: autostart={} rules={} [{}] saved={}",
+                    desired.autostart,
                     desired.rules.len(),
                     summary.join("; "),
                     shared.config_path.display()
@@ -786,6 +828,10 @@ async fn apply_and_report<W: AsyncWrite + Unpin>(
                 Ok(())
             }
             Err(e) => {
+                // The live configuration was already switched before the file
+                // write failed. Restore listeners and autostart so the agent
+                // keeps matching the last successfully persisted revision.
+                rollback_after_failed_save(shared, prev.as_ref()).await;
                 let msg = format!(
                     "config revision {revision} applied but failed to save {}: {e}",
                     shared.config_path.display()
@@ -811,6 +857,24 @@ async fn apply_and_report<W: AsyncWrite + Unpin>(
         },
     )
     .await
+}
+
+/// Undoes live configuration changes after `config.toml` could not be
+/// persisted, keeping listeners and the autostart entry consistent with the
+/// previously saved configuration.
+async fn rollback_after_failed_save(shared: &AgentShared, prev: Option<&AppliedConfig>) {
+    let prev_autostart = prev.is_some_and(|p| p.autostart);
+    if let Err(err) = shared.autostart.apply(prev_autostart) {
+        shared.logs.warn(format!(
+            "failed to restore autostart={prev_autostart}: {err}"
+        ));
+    }
+    shared
+        .applier
+        .lock()
+        .await
+        .rollback_to(prev, build_on_accept(shared))
+        .await;
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

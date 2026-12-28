@@ -708,14 +708,8 @@ $agentArgs = @('--service-guid', $ServiceGuid)
 if ($AgentId) { $agentArgs += @('--agent-id', $AgentId) }
 Start-Process -FilePath $Target -ArgumentList $agentArgs -WindowStyle Hidden
 
-$runArgs = $agentArgs | ForEach-Object { '"' + ($_ -replace '"', '\"') + '"' }
-$runValue = '"' + $Target + '" ' + ($runArgs -join ' ')
-$runKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
-if (-not (Test-Path $runKey)) { New-Item -Path $runKey -Force | Out-Null }
-New-ItemProperty -Path $runKey -Name 'hvproxy-agent' -Value $runValue -PropertyType String -Force | Out-Null
-
 Write-Host "hvproxy-agent installed to $Target and started."
-Write-Host "Autostart registered for the current user (HKCU Run)."
+Write-Host "Autostart is off by default; enable it from the node page in the console."
 "#;
     TEMPLATE
         .replace("__BASE_URL__", base_url)
@@ -1111,6 +1105,9 @@ mod tests {
         assert!(script.contains("abc123"));
         assert!(script.contains("Get-FileHash -Algorithm SHA256"));
         assert!(script.contains("guid-x"));
+        // 自启默认关闭：安装脚本不得注册 HKCU Run 项。
+        assert!(!script.contains("CurrentVersion\\Run"));
+        assert!(!script.contains("New-ItemProperty"));
     }
 
     #[tokio::test]

@@ -800,6 +800,7 @@ impl AppState {
             cfg.revision += 1;
             cfg.name = update.name;
             cfg.rules = update.rules;
+            cfg.autostart = update.autostart;
             cfg
         };
 
@@ -878,6 +879,7 @@ fn apply_node_config(cfg: &mut AgentConfig, n: NodeConfig) {
     cfg.revision = n.revision;
     cfg.name = n.name;
     cfg.rules = n.rules;
+    cfg.autostart = n.autostart;
 }
 
 fn default_agent_config(node_id: &str, agent_id: &str, last_known: LastKnown) -> AgentConfig {
@@ -895,6 +897,7 @@ fn default_agent_config(node_id: &str, agent_id: &str, last_known: LastKnown) ->
             upstream_proxy: None,
             enabled: true,
         }],
+        autostart: false,
         last_known: Some(last_known),
     }
 }
@@ -936,6 +939,7 @@ pub(crate) fn make_runtime(node_id: &str) -> AgentRuntime {
                 upstream_proxy: None,
                 enabled: true,
             }],
+            autostart: false,
             last_known: None,
         },
         applied_revision: None,
@@ -1064,6 +1068,7 @@ mod tests {
         let reported = NodeConfig {
             revision: 4,
             name: Some("build".into()),
+            autostart: true,
             rules: vec![RuleConfig {
                 id: "db".into(),
                 name: Some("Database".into()),
@@ -1086,6 +1091,7 @@ mod tests {
         );
         assert_eq!(cfg.revision, 4);
         assert_eq!(cfg.name.as_deref(), Some("build"));
+        assert!(cfg.autostart);
         assert_eq!(cfg.rules.len(), 1);
         assert_eq!(cfg.rules[0].id, "db");
         assert_eq!(cfg.rules[0].mode, TunnelMode::Local);
@@ -1171,6 +1177,7 @@ mod tests {
         let cfg = ControlMessage::Config(NodeConfig {
             revision: 1,
             name: None,
+            autostart: false,
             rules: vec![RuleConfig {
                 id: DEFAULT_RULE_ID.into(),
                 name: None,
@@ -1197,6 +1204,7 @@ mod tests {
         let cfg = ControlMessage::Config(NodeConfig {
             revision: 1,
             name: None,
+            autostart: false,
             rules: vec![RuleConfig {
                 id: DEFAULT_RULE_ID.into(),
                 name: None,

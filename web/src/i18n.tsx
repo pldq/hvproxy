@@ -69,7 +69,6 @@ const en = {
   'overview.col.nodeId': 'Node ID',
   'overview.col.mode': 'Mode',
   'overview.col.status': 'Status',
-  'overview.col.lastSeen': 'Last seen',
 
   'nodes.title': 'Nodes',
   'nodes.onlineSummary': '{online} / {total} online',
@@ -84,7 +83,7 @@ const en = {
   'nodes.col.listen': 'Listen address',
   'nodes.col.tunnels': 'Active tunnels',
   'nodes.col.traffic': 'Traffic',
-  'nodes.col.lastSeen': 'Last seen',
+  'nodes.col.autostart': 'Autostart',
   'nodes.col.actions': 'Actions',
   'nodes.appliedRevision': 'Applied revision {rev}',
   'nodes.idSource.vm': 'VM GUID',
@@ -155,6 +154,9 @@ const en = {
   'nodes.list.disabled': 'Disabled',
   'nodes.list.noRules': 'No rules configured',
   'nodes.list.proxyTarget': 'Per request',
+  'nodes.autostart.aria': 'Toggle autostart for {name}',
+  'nodes.autostart.on': 'On',
+  'nodes.autostart.off': 'Off',
 
   'tunnels.title': 'Tunnels',
   'tunnels.summary': 'Active {shown} / {total}',
@@ -290,7 +292,6 @@ const zh: Record<Key, string> = {
   'overview.col.nodeId': '节点 ID',
   'overview.col.mode': '模式',
   'overview.col.status': '状态',
-  'overview.col.lastSeen': '最后在线',
 
   'nodes.title': '节点',
   'nodes.onlineSummary': '在线 {online} / {total}',
@@ -305,7 +306,7 @@ const zh: Record<Key, string> = {
   'nodes.col.listen': '监听地址',
   'nodes.col.tunnels': '活跃隧道数',
   'nodes.col.traffic': '累计上下行',
-  'nodes.col.lastSeen': '最后在线',
+  'nodes.col.autostart': '开机自启',
   'nodes.col.actions': '操作',
   'nodes.appliedRevision': '已应用 revision {rev}',
   'nodes.idSource.vm': 'VM GUID',
@@ -376,6 +377,9 @@ const zh: Record<Key, string> = {
   'nodes.list.disabled': '已停用',
   'nodes.list.noRules': '未配置转发规则',
   'nodes.list.proxyTarget': '按请求目标',
+  'nodes.autostart.aria': '切换 {name} 的开机自启',
+  'nodes.autostart.on': '已开启',
+  'nodes.autostart.off': '已关闭',
 
   'tunnels.title': '连接',
   'tunnels.summary': '活跃 {shown} / {total}',

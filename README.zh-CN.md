@@ -48,7 +48,7 @@
 
 1. 在控制台“安装”页复制安装令牌（可点击“轮换令牌”，旧令牌立即失效）。
 2. 任选一种安装方式：
-   - **一键安装**：在 VM 内浏览器打开“安装页面地址”，输入令牌校验后下载 `install.ps1` 与 `agent.exe`；或在 VM 内以管理员身份运行“安装”页给出的 PowerShell 命令，自动下载、校验、安装并注册开机自启。
+   - **一键安装**：在 VM 内浏览器打开“安装页面地址”，输入令牌校验后下载 `install.ps1` 与 `agent.exe`；或在 VM 内以管理员身份运行“安装”页给出的 PowerShell 命令，自动下载、校验、安装并启动 agent（默认不开启开机自启）。
    - **手动运行**：将 `hvproxy-agent.exe` 拷贝进 VM 后直接执行。
 3. agent 启动后自动连接宿主机，节点随即出现在“概览”和“节点”页；节点离线后会从运行态与列表中清理。
 
@@ -64,6 +64,10 @@
 5. 点击“保存”后配置会下发给对应 agent 并写入其 `config.toml`：
    - **成功**：抽屉自动关闭，配置与“已应用 revision”刷新。
    - **失败**（字段校验、agent 应用失败或节点离线等）：抽屉保持打开并显示错误，运行时配置不更新。
+
+### 为节点开启开机自启
+
+“节点”页为每个在线节点提供“开机自启”开关，默认关闭。开启后会在对应 agent 上写入当前用户的 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 项（值名 `hvproxy-agent`），使 `hvproxy-agent.exe` 在用户登录时以相同参数自动启动；关闭时删除该项。节点的 `config.toml` 持久化 `autostart` 字段（默认 `false`）。若 agent 上切换自启失败，则回滚新规则，旧规则与自启状态继续生效。
 
 ### 查看状态
 
@@ -123,7 +127,7 @@ hvproxy-client
 | `install_bind` | `0.0.0.0:18081` | 安装分发服务监听地址 |
 | `install_token` | 自动生成 | 安装分发服务访问令牌（32 位十六进制，可在控制台轮换） |
 
-节点级配置由转发规则列表组成（`id`、`name`、`mode`、`listen_addr`、`target_addr`、`upstream_proxy`、`enabled`），**不保存在宿主机**：控制台编辑后即时下发给在线 agent，唯一持久化副本是 agent 可执行目录下的 `config.toml`；节点离线后从列表中清理，不支持为离线节点保存配置。
+节点级配置由名称、`autostart` 开关（默认 `false`）与转发规则列表（`id`、`name`、`mode`、`listen_addr`、`target_addr`、`upstream_proxy`、`enabled`）组成，**不保存在宿主机**：控制台编辑后即时下发给在线 agent，唯一持久化副本是 agent 可执行目录下的 `config.toml`；节点离线后从列表中清理，不支持为离线节点保存配置。
 
 - 每个节点可配置零条或多条规则，`id` 需唯一且匹配 `[A-Za-z0-9._-]{1,64}`。
 - `mode` 取 `proxy`（默认）、`local`、`remote`。
@@ -144,7 +148,7 @@ hvproxy-client
 默认启用，在 `install_bind`（默认 `0.0.0.0:18081`）提供安装页：
 
 - 访问安装页及下载 `install.ps1`、`agent.exe` 均需安装令牌校验（控制台“安装”页可查看与轮换令牌）；未通过校验时只显示令牌输入页。
-- 控制台给出的 PowerShell 命令完成下载、SHA-256 校验、安装并注册开机自启。
+- 控制台给出的 PowerShell 命令完成下载、SHA-256 校验、安装并启动 agent；开机自启默认关闭，可在“节点”页按节点开启。
 - 安装目录默认为管理员下的 `%ProgramFiles%\hvproxy` 或普通用户下的 `%LOCALAPPDATA%\hvproxy`，可用 `HVPROXY_INSTALL_DIR` 覆盖；`--agent-id` 可用 `HVPROXY_AGENT_ID` 传入。
 - 安装页显示 Agent 文件大小、SHA-256 与 Service GUID，并可按本机网卡地址生成安装页面地址与 PowerShell 命令。
 - 会话有效期 12 小时，下载票据有效期 15 分钟；服务重启或令牌轮换后旧会话与旧票据立即失效。

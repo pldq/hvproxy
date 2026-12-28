@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { FormEvent, TransitionEvent } from 'react'
-import { createPortal } from 'react-dom'
 import { putAgentConfig } from '../api'
 import type {
   AgentView,
@@ -10,7 +9,7 @@ import type {
   Snapshot,
   TunnelMode,
 } from '../api'
-import { formatBytes, formatRelativeTime, formatTime } from '../format'
+import { formatBytes } from '../format'
 import { useI18n } from '../i18n'
 import { ModeBadge, MODE_ORDER } from '../components/ModeBadge'
 
@@ -402,6 +401,7 @@ function ConfigForm({ selected, host, notice, onSaving, onSaved }: ConfigFormPro
       const saved = await putAgentConfig(selected.node_id, {
         name: trimmedName === '' ? null : trimmedName,
         rules: prepared,
+        autostart: selected.config.autostart,
       })
       onSaved(saved.revision)
     } catch (e) {
@@ -661,32 +661,97 @@ function NodeRuleSummary({
   )
 }
 
-function LastSeenHover({ ms }: { ms: number | null }) {
-  const { lang } = useI18n()
-  const [rect, setRect] = useState<DOMRect | null>(null)
+/**
+ * Hold a transient apply error briefly before clearing it. Config results can
+ * flap between success and failure while a flaky connection settles; without
+ * hysteresis the error line would blink at the report cadence.
+ */
+const APPLY_ERROR_HOLD_MS = 3000
 
-  if (ms === null) return <>—</>
+function useStickyError(error: string | null, holdMs: number): string | null {
+  const [shown, setShown] = useState<string | null>(error)
+
+  useEffect(() => {
+    if (error !== null) {
+      setShown(error)
+      return
+    }
+    if (shown === null) return
+    const timer = window.setTimeout(() => setShown(null), holdMs)
+    return () => {
+      window.clearTimeout(timer)
+    }
+    // Only a change of the live error restarts the hold window.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [error, holdMs])
+
+  return shown
+}
+
+function ApplyErrorLine({ error }: { error: string | null }) {
+  const shown = useStickyError(error, APPLY_ERROR_HOLD_MS)
+  return (
+    <div className="node-apply-error-slot">
+      {shown ? (
+        <div className="form-error cell-error" title={shown}>
+          {shown}
+        </div>
+      ) : null}
+    </div>
+  )
+}
+
+function AutostartToggle({ agent, refresh }: { agent: AgentView; refresh: () => void }) {
+  const { t } = useI18n()
+  const [pending, setPending] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const enabled = agent.config.autostart
+  const name = agent.config.name ?? agent.hostname ?? agent.node_id
+  const label = t('nodes.autostart.aria', { name })
+
+  const toggle = async () => {
+    if (pending) return
+    setPending(true)
+    setError(null)
+    try {
+      await putAgentConfig(agent.node_id, {
+        name: agent.config.name,
+        rules: agent.config.rules,
+        autostart: !enabled,
+      })
+      refresh()
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e))
+    } finally {
+      setPending(false)
+    }
+  }
 
   return (
-    <span
-      className="time-hover"
-      onMouseEnter={(event) => setRect(event.currentTarget.getBoundingClientRect())}
-      onMouseLeave={() => setRect(null)}
-    >
-      {formatRelativeTime(ms, lang)}
-      {rect
-        ? createPortal(
-            <div
-              className="time-tip"
-              role="tooltip"
-              style={{ top: rect.top - 6, left: rect.right }}
-            >
-              {formatTime(ms)}
-            </div>,
-            document.body,
-          )
-        : null}
-    </span>
+    <div className="autostart-cell">
+      <div className="autostart-control">
+        <button
+          type="button"
+          role="switch"
+          aria-checked={enabled}
+          aria-label={label}
+          title={label}
+          className={`switch${enabled ? ' on' : ''}`}
+          disabled={pending}
+          onClick={() => void toggle()}
+        >
+          <span className="switch-thumb" aria-hidden="true" />
+        </button>
+        <span className="autostart-state">
+          {t(enabled ? 'nodes.autostart.on' : 'nodes.autostart.off')}
+        </span>
+      </div>
+      {error ? (
+        <div className="form-error cell-error" title={error}>
+          {error}
+        </div>
+      ) : null}
+    </div>
   )
 }
 
@@ -745,7 +810,7 @@ export function Nodes({ snapshot, refresh }: NodesProps) {
                     <th>{t('nodes.col.node')}</th>
                     <th>{t('nodes.col.forwarding')}</th>
                     <th>{t('nodes.col.activity')}</th>
-                    <th>{t('nodes.col.lastSeen')}</th>
+                    <th>{t('nodes.col.autostart')}</th>
                     <th>{t('nodes.col.actions')}</th>
                   </tr>
                 </thead>
@@ -763,7 +828,14 @@ export function Nodes({ snapshot, refresh }: NodesProps) {
                         <div className="mono node-id-cell" title={agent.node_id}>
                           {agent.node_id}
                         </div>
-                        <div className="hint">
+                        <div
+                          className="hint"
+                          title={`${t(
+                            agent.id_source === 'vm_vmid'
+                              ? 'nodes.idSource.vm'
+                              : 'nodes.idSource.agent',
+                          )}${agent.version ? ` · ${agent.version}` : ''}`}
+                        >
                           {t(
                             agent.id_source === 'vm_vmid'
                               ? 'nodes.idSource.vm'
@@ -782,23 +854,25 @@ export function Nodes({ snapshot, refresh }: NodesProps) {
                             ))}
                           </div>
                         )}
-                        <div className="hint node-applied">
+                        <div
+                          className="hint node-applied"
+                          title={t('nodes.appliedRevision', { rev: agent.applied_revision ?? '—' })}
+                        >
                           {t('nodes.appliedRevision', { rev: agent.applied_revision ?? '—' })}
                         </div>
-                        {agent.apply_error ? (
-                          <div className="form-error cell-error" title={agent.apply_error}>
-                            {agent.apply_error}
-                          </div>
-                        ) : null}
+                        <ApplyErrorLine error={agent.apply_error} />
                       </td>
                       <td className="num">
                         <div>{agent.active_tunnels}</div>
-                        <div className="hint mono">
+                        <div
+                          className="hint mono"
+                          title={`${formatBytes(agent.bytes_up_total)} ↑ ${formatBytes(agent.bytes_down_total)} ↓`}
+                        >
                           {formatBytes(agent.bytes_up_total)} ↑ {formatBytes(agent.bytes_down_total)} ↓
                         </div>
                       </td>
-                      <td className="muted">
-                        <LastSeenHover ms={agent.last_seen_ms} />
+                      <td>
+                        <AutostartToggle agent={agent} refresh={refresh} />
                       </td>
                       <td className="actions-cell">
                         <button

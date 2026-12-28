@@ -11,6 +11,7 @@ pub struct DesiredConfig {
     pub revision: u64,
     pub name: Option<String>,
     pub rules: Vec<RuleConfig>,
+    pub autostart: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -18,6 +19,7 @@ pub struct AppliedConfig {
     pub revision: u64,
     pub name: Option<String>,
     pub rules: Vec<RuleConfig>,
+    pub autostart: bool,
 }
 
 impl From<&DesiredConfig> for AppliedConfig {
@@ -26,6 +28,7 @@ impl From<&DesiredConfig> for AppliedConfig {
             revision: c.revision,
             name: c.name.clone(),
             rules: c.rules.clone(),
+            autostart: c.autostart,
         }
     }
 }
@@ -230,6 +233,31 @@ impl ConfigApplier {
         }
     }
 
+    /// Restores an earlier applied configuration after a subsequent step (such
+    /// as autostart registration) failed. Stops every listener, restarts the
+    /// agent-side listeners of `prev` when present, and makes `prev` the
+    /// current configuration again.
+    pub async fn rollback_to<F>(&mut self, prev: Option<&AppliedConfig>, on_accept: F)
+    where
+        F: Fn(&RuleConfig, TcpStream) + Send + Sync + 'static,
+    {
+        let on_accept: AcceptFn = Arc::new(on_accept);
+        self.shutdown().await;
+        if let Some(prev) = prev {
+            for rule in &prev.rules {
+                if rule.enabled && rule.mode.has_agent_listener() {
+                    if let Ok(listener) = bind_listener(&rule.listen_addr) {
+                        self.running.insert(
+                            rule.id.clone(),
+                            spawn_accept_loop(rule.clone(), listener, Arc::clone(&on_accept)),
+                        );
+                    }
+                }
+            }
+        }
+        self.applied = prev.cloned();
+    }
+
     pub async fn shutdown(&mut self) {
         let running: Vec<RunningListener> = self.running.drain().map(|(_, r)| r).collect();
         for r in running {
@@ -266,6 +294,7 @@ mod tests {
             revision: rev,
             name: None,
             rules: vec![rule("default", enabled, addr)],
+            autostart: false,
         }
     }
 
@@ -435,6 +464,7 @@ mod tests {
                 rule("r1", true, &format!("127.0.0.1:{a}")),
                 rule("r2", true, &format!("127.0.0.1:{b}")),
             ],
+            autostart: false,
         };
         assert_eq!(ap.apply(&d, noop).await, Ok(1));
         assert_eq!(ap.local_addr_for("r1").unwrap().port(), a);
@@ -452,6 +482,7 @@ mod tests {
                 rule("r2", false, &format!("127.0.0.1:{b}")),
                 rule("r3", true, &format!("127.0.0.1:{held_port}")),
             ],
+            autostart: false,
         };
         let err = ap.apply(&bad, noop).await.unwrap_err();
         assert!(err.contains("r3") && err.contains("bind"), "{err}");
@@ -464,6 +495,7 @@ mod tests {
             revision: 3,
             name: None,
             rules: vec![rule("r1", true, &format!("127.0.0.1:{a}"))],
+            autostart: false,
         };
         assert_eq!(ap.apply(&only_r1, noop).await, Ok(3));
         assert!(connect_ok(a).await);
@@ -482,8 +514,42 @@ mod tests {
                 rule("dup", true, &format!("127.0.0.1:{p}")),
                 rule("dup", true, &format!("127.0.0.1:{p}")),
             ],
+            autostart: false,
         };
         let err = ap.apply(&d, noop).await.unwrap_err();
         assert!(err.contains("duplicate"), "{err}");
+    }
+
+    #[tokio::test]
+    async fn rollback_to_restores_previous_config_and_listeners() {
+        let mut ap = ConfigApplier::new();
+        let (a, b) = (free_port(), free_port());
+        let first = DesiredConfig {
+            revision: 1,
+            name: Some("one".into()),
+            rules: vec![rule("r1", true, &format!("127.0.0.1:{a}"))],
+            autostart: false,
+        };
+        assert_eq!(ap.apply(&first, noop).await, Ok(1));
+        let prev = ap.current().cloned().unwrap();
+
+        let second = DesiredConfig {
+            revision: 2,
+            name: Some("two".into()),
+            rules: vec![rule("r2", true, &format!("127.0.0.1:{b}"))],
+            autostart: true,
+        };
+        assert_eq!(ap.apply(&second, noop).await, Ok(2));
+        assert!(connect_ok(b).await);
+        assert!(!connect_ok(a).await);
+
+        ap.rollback_to(Some(&prev), noop).await;
+        assert_eq!(ap.current().unwrap(), &prev);
+        assert!(connect_ok(a).await);
+        assert!(!connect_ok(b).await);
+
+        ap.rollback_to(None, noop).await;
+        assert!(ap.current().is_none());
+        assert!(!connect_ok(a).await);
     }
 }

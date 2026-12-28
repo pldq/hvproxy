@@ -1,6 +1,6 @@
 import { useMemo } from 'react'
 import type { Sample, Snapshot } from '../api'
-import { formatBytes, formatRate, formatRelativeTime } from '../format'
+import { formatBytes, formatRate } from '../format'
 import { useI18n } from '../i18n'
 import { useTheme } from '../theme'
 import { LineChart } from '../components/Charts'
@@ -16,7 +16,7 @@ const CHART_POINTS = 300
 const TUNNEL_POINTS = 12
 
 export function Overview({ snapshot, history }: OverviewProps) {
-  const { t, lang } = useI18n()
+  const { t } = useI18n()
   const { resolved } = useTheme()
   const recent = useMemo(() => history.slice(-CHART_POINTS), [history])
   const recentTunnels = useMemo(() => history.slice(-TUNNEL_POINTS), [history])
@@ -176,7 +176,6 @@ export function Overview({ snapshot, history }: OverviewProps) {
                     <th>{t('overview.col.nodeId')}</th>
                     <th>{t('overview.col.mode')}</th>
                     <th>{t('overview.col.status')}</th>
-                    <th>{t('overview.col.lastSeen')}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -199,9 +198,6 @@ export function Overview({ snapshot, history }: OverviewProps) {
                       </td>
                       <td>
                         <span className="badge ok">{t('common.online')}</span>
-                      </td>
-                      <td className="muted">
-                        {formatRelativeTime(agent.last_seen_ms, lang)}
                       </td>
                     </tr>
                   ))}

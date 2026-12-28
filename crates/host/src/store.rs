@@ -26,6 +26,8 @@ pub struct AgentConfig {
     #[serde(default)]
     pub rules: Vec<RuleConfig>,
     #[serde(default)]
+    pub autostart: bool,
+    #[serde(default)]
     pub last_known: Option<LastKnown>,
 }
 
@@ -35,6 +37,8 @@ pub struct AgentConfigUpdate {
     pub name: Option<String>,
     #[serde(default)]
     pub rules: Vec<RuleConfig>,
+    #[serde(default)]
+    pub autostart: bool,
 }
 
 impl From<&NodeConfig> for AgentConfigUpdate {
@@ -42,6 +46,7 @@ impl From<&NodeConfig> for AgentConfigUpdate {
         Self {
             name: n.name.clone(),
             rules: n.rules.clone(),
+            autostart: n.autostart,
         }
     }
 }
@@ -142,7 +147,11 @@ mod tests {
     use super::*;
 
     fn rule_update(rules: Vec<RuleConfig>) -> AgentConfigUpdate {
-        AgentConfigUpdate { name: None, rules }
+        AgentConfigUpdate {
+            name: None,
+            rules,
+            autostart: false,
+        }
     }
 
     fn proxy_rule(id: &str) -> RuleConfig {

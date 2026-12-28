@@ -240,6 +240,7 @@ mod tests {
         let invalid = AgentConfigUpdate {
             name: None,
             rules: vec![rule("default", "not-an-addr", true)],
+            autostart: false,
         };
         assert!(matches!(
             save_agent_config(&st, "nope", invalid.clone()),
@@ -254,6 +255,7 @@ mod tests {
         let update = AgentConfigUpdate {
             name: Some("build".into()),
             rules: vec![rule("default", "0.0.0.0:8888", true)],
+            autostart: true,
         };
         assert!(matches!(
             save_agent_config(&st, "vm-a", update.clone()),
@@ -271,11 +273,13 @@ mod tests {
         let cfg = save_agent_config(&st, "vm-a", update).unwrap();
         assert_eq!(cfg.revision, 2); // make_runtime 的配置 revision=1
         assert_eq!(cfg.name.as_deref(), Some("build"));
+        assert!(cfg.autostart);
         assert_eq!(cfg.rules.len(), 1);
         assert_eq!(cfg.rules[0].listen_addr, "0.0.0.0:8888");
         match rx.recv().await.unwrap() {
             ControlMessage::Config(c) => {
                 assert_eq!(c.revision, 2);
+                assert!(c.autostart);
                 assert_eq!(c.rules[0].listen_addr, "0.0.0.0:8888");
             }
             other => panic!("unexpected {other:?}"),
@@ -288,6 +292,7 @@ mod tests {
                 rule("default", "127.0.0.1:9999", false),
                 rule("web", "127.0.0.1:10000", true),
             ],
+            autostart: false,
         };
         let cfg = save_agent_config(&st, "vm-a", update).unwrap();
         assert_eq!(cfg.revision, 3);
@@ -295,6 +300,7 @@ mod tests {
         match msg {
             ControlMessage::Config(c) => {
                 assert_eq!(c.revision, 3);
+                assert!(!c.autostart);
                 assert_eq!(c.rules.len(), 2);
                 assert_eq!(c.rules[1].id, "web");
                 assert!(c.rules[1].enabled);
@@ -303,6 +309,7 @@ mod tests {
             other => panic!("unexpected {other:?}"),
         }
         assert_eq!(st.agents.read().unwrap()["vm-a"].config.revision, 3);
+        assert!(!st.agents.read().unwrap()["vm-a"].config.autostart);
         assert_eq!(st.agents.read().unwrap()["vm-a"].config.rules.len(), 2);
     }
 
@@ -320,6 +327,7 @@ mod tests {
                 upstream_proxy: None,
                 enabled: true,
             }],
+            autostart: false,
         };
         assert!(matches!(
             save_agent_config(&st, "vm-off", update),
